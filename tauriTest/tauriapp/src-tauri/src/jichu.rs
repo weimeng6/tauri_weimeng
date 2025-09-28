@@ -1,4 +1,3 @@
-use anyhow::{anyhow, Context, Result};
 use chrono::Local;
 use rand::Rng;
 use regex::Regex;
@@ -11,134 +10,104 @@ use std::collections::HashMap;
 use std::error::Error;
 
 struct Apps {
-    url: String,
-    ku: String,
+    header:HeaderMap<HeaderValue>,
+    url0:String,
+    url1: String,
+    url2: String,
+
 }
 impl Apps {
-    fn new(url: &str, ku: &str) -> Self {
-        Apps {
-            url: url.to_string(), // 内部转换为 String
-            ku: ku.to_string(),
-        }
-    }
-    fn extract_host_id(&self) -> Result<(String, String)> {
-        // 匹配主机部分（非贪婪匹配直到 /#）
-        let host_re = Regex::new(r"http://(.*?)/#")?;
-        let host = host_re
-            .captures(&self.url)
+    fn new(url: &str,ku:&str) -> Self {
+        let host = Regex::new(r"http://(.*?)/#")
+            .unwrap()
+            .captures(&url)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str().to_string())
-            .ok_or_else(|| anyhow!("URL 格式错误，无法提取主机"))?;
+            .ok_or_else(|| "URL 格式错误，无法提取主机").unwrap();
 
-        // 匹配 ID 部分
-        let id_re = Regex::new(r"id=([^&]*)")?;
-        let id = id_re
-            .captures(&self.url)
+        let id =  Regex::new(r"id=([^&]*)")
+            .unwrap()
+            .captures(&url)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str().to_string())
-            .ok_or_else(|| anyhow!("URL 格式错误，无法提取 ID"))?;
-
-        Ok((host, id))
-    }
-
-    fn head(&self) -> Result<(HeaderMap, String, String, String)> {
-        let (host, id) = self.extract_host_id()?;
-
-        // 构建 URL
-        let url0 = format!("http://{}/WebDb/sql/parse", host);
-        let url1 = format!(
-            "http://{}/WebDb/operation/exe?id={}&db={}&actuator=editor-actuator&sql=&jk=true",
-            host, id, self.ku
-        );
-        let url2 = format!("http://{}/WebDb/operation/exe?id={}&db={}&actuator=editor-actuator&sql=&jk=&length=1000", host, id, self.ku);
-
-        // 构建请求头
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            ACCEPT,
-            HeaderValue::from_static("application/json, text/plain, */*"),
-        );
-        headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip, deflate"));
-        headers.insert(
-            ACCEPT_LANGUAGE,
-            HeaderValue::from_static("zh-CN,zh;q=0.9,ja;q=0.8"),
-        );
-        headers.insert(CONNECTION, HeaderValue::from_static("keep-alive"));
-        headers.insert(ORIGIN, HeaderValue::from_str(&format!("http://{}", host))?);
-        headers.insert(
-            REFERER,
-            HeaderValue::from_str(&format!("http://{}/", host))?,
-        );
-        headers.insert(
+            .ok_or_else(|| "URL 格式错误，无法提取 ID").unwrap();
+        let ku = ku.to_string();
+        let mut header = HeaderMap::new();
+        header.insert(ACCEPT, HeaderValue::from_static("application/json, text/plain, */*"));
+        header.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip, deflate"));
+        header.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("zh-CN,zh;q=0.9,ja;q=0.8"));
+        header.insert(CONNECTION, HeaderValue::from_static("keep-alive"));
+        header.insert(ORIGIN, HeaderValue::from_str(&format!("http://{}", &host)).unwrap());
+        header.insert(REFERER, HeaderValue::from_str(&format!("http://{}/", &host)).unwrap());
+        header.insert(
             USER_AGENT,
             HeaderValue::from_static("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"),
         );
+        Apps {
+            header: header,
+            url0: format!("http://{}/WebDb/sql/parse", &host),
+            url1: format!("http://{}/WebDb/operation/exe?id={}&db={}&actuator=editor-actuator&sql=&jk=true", host, id, &ku),
+            url2: format!("http://{}/WebDb/operation/exe?id={}&db={}&actuator=editor-actuator&sql=&jk=&length=500&page=", host, id, &ku),
 
-        Ok((headers, url0, url1, url2))
+        }
     }
-
-    async fn get_data(&self, sql: &str) -> Result<Vec<HashMap<String, Value>>> {
-        let (headers, url0, url1, url2) = self.head()?;
-        let client = reqwest::Client::new();
-
+    async fn get_data(&self, sql: &str) -> Result<Vec<HashMap<String, Value>>,Box<dyn std::error::Error>> {
+        let client = reqwest::Client::builder().no_proxy().build()?;
         // 第一个请求 (url0)
         let data0 = json!({"sql": sql.replace("\n"," "), "type": "sql"});
         let _res0 = client
-            .post(&url0)
-            .headers(headers.clone())
+            .post(&self.url0)
+            .headers(self.header.clone())
             .json(&data0)
             .send()
-            .await
-            .context("URL0 请求失败")?;
+            .await?;
 
         // 第二个请求 (url1)
         let data = json!({"sql": sql.replace("\n"," ")});
         let _res1 = client
-            .post(&url1)
-            .headers(headers.clone())
+            .post(&self.url1)
+            .headers(self.header.clone())
             .json(&data)
             .send()
-            .await
-            .context("URL1 请求失败")?;
+            .await?;
 
-        // 第三个请求 (url2)
-        let res2 = client
-            .post(&url2)
-            .headers(headers)
-            .json(&data)
-            .send()
-            .await
-            .context("URL2 请求失败")?;
+        let mut datas=Vec::new();
+        let mut n = 0;
+        loop {
+            let url = format!("{}{}",&self.url2, n);
+            let res2 = client
+                .post(url)
+                .headers(self.header.clone())
+                .json(&data)
+                .send()
+                .await?;
 
-        // 解析响应
-        let response_text = res2.text().await.context("无法获取响应文本")?;
-        println!("--{}", response_text);
+            // 解析响应
+            let json_response: Value = serde_json::from_str(&res2.text().await?)?;
+            let result:Vec<HashMap<String, Value>> = json_response.get("data")
+                .and_then(|v| v.as_array())
+                .and_then(|v|v.get(0))
+                .and_then(|v|v.get("data"))
+                .and_then(|v|v.get("data"))
+                .and_then(|v| v.as_array())
+                .unwrap_or(&vec![])
+                .iter()
+                .map(|item| {
+                    let row = item.as_object().unwrap();
+                    row.iter()
+                        .map(|(k, v)| (k.to_string(), v.clone()))
+                        .collect::<HashMap<String, Value>>()
+                })
+                .collect();
+            datas.extend(result.clone());
+            if result.len() < 500 {
+                break;
+            }else {
+                n+=1;
+            }
+        }
 
-        let json_response: Value =
-            serde_json::from_str(&response_text).context("无法解析JSON响应")?;
-
-        // 按原Python逻辑提取数据
-        let result = json_response["data"]
-            .as_array()
-            .ok_or_else(|| anyhow!("响应中缺少 'data' 字段或不是数组"))?
-            .get(0)
-            .ok_or_else(|| anyhow!("'data' 数组为空"))?
-            .get("data")
-            .ok_or_else(|| anyhow!("缺少二级 'data' 字段"))?
-            .get("data")
-            .ok_or_else(|| anyhow!("缺少三级 'data' 字段"))?
-            .as_array()
-            .ok_or_else(|| anyhow!("'data' 字段不是数组"))?
-            .iter()
-            .map(|item| {
-                let row = item.as_object().unwrap();
-                row.iter()
-                    .map(|(k, v)| (k.to_string(), v.clone()))
-                    .collect::<HashMap<String, Value>>()
-            })
-            .collect();
-
-        Ok(result)
+        Ok(datas)
     }
 }
 
@@ -279,15 +248,28 @@ WHERE a.user_id in ({});",
                 ]);
 
                 for i in 0..result.len() {
-                    let data1 = result[i].clone();
-                    let data2 = result2[i].clone();
-                    let datasx = HashMap::from([
-                        ("type2".to_string(),self.type1.to_string()),
-                        ("bat1".to_string(),data1),
-                        ("bat2".to_string(),data2),
-                        ("check1".to_string(),resx3.clone()),
-                    ]);
-                    resx.push(datasx);
+                    if i<result.len()-1{
+                        let data1 = result[i].clone();
+                        let data2 = result2[i].clone();
+                        let datasx = HashMap::from([
+                            ("type2".to_string(),self.type1.to_string()),
+                            ("bat1".to_string(),data1),
+                            ("bat2".to_string(),data2),
+                            ("check1".to_string(),resx3.clone()),
+                        ]);
+                        resx.push(datasx);
+                    }else {
+                        let data1 = result[i].clone().trim_end_matches(',').to_string()+";";
+                        let data2 = result2[i].clone().trim_end_matches(',').to_string()+";";
+                        let datasx = HashMap::from([
+                            ("type2".to_string(),self.type1.to_string()),
+                            ("bat1".to_string(),data1),
+                            ("bat2".to_string(),data2),
+                            ("check1".to_string(),resx3.clone()),
+                        ]);
+                        resx.push(datasx);
+                    }
+
                 }
                 println!("resx    {:#?}", resx);
                 Ok(resx)

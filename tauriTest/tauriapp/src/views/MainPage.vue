@@ -5,29 +5,13 @@
         <el-col :span="24">
           <h2 class="el-text title-center">三线运维工具</h2>
           <el-menu
-              background-color="#f0faff"
+              background-color="#f0f0f0"
               default-active="2"
               class="el-menu-vertical-demo"
               @open="handleOpen"
               @close="handleClose"
           >
-            <el-sub-menu index="1">
-              <template #title>
-                <el-icon><icon-menu /></el-icon>
-                <span>待开发工具</span>
-              </template>
-              <el-menu-item-group title="Group One">
-                <el-menu-item index="1-1">item one</el-menu-item>
-                <el-menu-item index="1-2">item two</el-menu-item>
-              </el-menu-item-group>
-              <el-menu-item-group title="Group Two">
-                <el-menu-item index="1-3">item three</el-menu-item>
-              </el-menu-item-group>
-              <el-sub-menu index="1-4">
-                <template #title>item four</template>
-                <el-menu-item index="1-4-1">item one</el-menu-item>
-              </el-sub-menu>
-            </el-sub-menu>
+
             <el-menu-item index="2" @click="goPage('shixiao')">
               <el-icon><Watermelon /></el-icon>
               <span>生成失效资源</span>
@@ -44,14 +28,30 @@
               <el-icon><Apple /></el-icon>
               <span>到期业务巡检</span>
             </el-menu-item>
-            <el-menu-item index="6" disabled>
+
+            <el-menu-item index="7" disabled>
               <el-icon><Grape /></el-icon>
               <span>待添加</span>
             </el-menu-item>
-            <el-menu-item index="7" disabled>
-              <el-icon><document /></el-icon>
-              <span>待添加</span>
-            </el-menu-item>
+
+            <el-sub-menu index="10">
+              <template #title>
+                <el-icon><icon-menu /></el-icon>
+                <span>待开发工具</span>
+              </template>
+              <el-menu-item-group title="Group One">
+                <el-menu-item index="1-1">item one</el-menu-item>
+                <el-menu-item index="1-2">item two</el-menu-item>
+              </el-menu-item-group>
+              <el-menu-item-group title="Group Two">
+                <el-menu-item index="1-3">item three</el-menu-item>
+              </el-menu-item-group>
+              <el-sub-menu index="1-4">
+                <template #title>item four</template>
+                <el-menu-item index="1-4-1">item one</el-menu-item>
+              </el-sub-menu>
+            </el-sub-menu>
+
             <el-menu-item index="8">
               <el-icon><setting /></el-icon>
               <span>设置</span>
@@ -71,7 +71,6 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
 import {
-  Document,
   Menu as IconMenu,
   Setting,
 } from '@element-plus/icons-vue'
@@ -103,7 +102,7 @@ function goPage(page:string) {
   width: 200px;
   border-right: 1px solid #ccc;
   padding: 0;
-  background-color: #f0faff;
+  background-color: #f0f0f0;
 }
 
 /* 右侧区域 */

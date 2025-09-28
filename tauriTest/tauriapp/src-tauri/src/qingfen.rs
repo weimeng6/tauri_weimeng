@@ -5,8 +5,6 @@ use serde_json::{json, Value};
 
 
 pub struct Apps {
-    url: String,
-    ku: String,
     header:HeaderMap<HeaderValue>,
     url0:String,
     url1: String,
@@ -14,62 +12,43 @@ pub struct Apps {
     trades: String,
 }
 impl Apps {
-    pub fn new(url: &str,tradesss:&str) -> Self {
-        let tradess = tradesss.split(" ").map(|s| s.to_string()).collect::<Vec<String>>().join("','");
-        Apps {
-            url: url.to_string(),
-            ku: "jour".to_string(),
-            header:HeaderMap::new(),
-            url0:String::new(),
-            url1: String::new(),
-            url2: String::new(),
-            trades: tradess,
-        }
-    }
-    fn extract_host_id(&self) -> Result<(String, String),Box<dyn std::error::Error>> {
-        // 匹配主机部分（非贪婪匹配直到 /#）
-        let host_re = Regex::new(r"http://(.*?)/#")?;
-        let host = host_re
-            .captures(&self.url)
+    pub fn new(url: &str,trades:&str) -> Self {
+        let host = Regex::new(r"http://(.*?)/#")
+            .unwrap()
+            .captures(&url)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str().to_string())
-            .ok_or_else(|| "URL 格式错误，无法提取主机")?;
+            .ok_or_else(|| "URL 格式错误，无法提取主机").unwrap();
 
-        // 匹配 ID 部分
-        let id_re = Regex::new(r"id=([^&]*)")?;
-        let id = id_re
-            .captures(&self.url)
+        let id =  Regex::new(r"id=([^&]*)")
+            .unwrap()
+            .captures(&url)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str().to_string())
-            .ok_or_else(|| "URL 格式错误，无法提取 ID")?;
-
-        Ok((host, id))
-    }
-
-    pub fn head(mut self) -> Result<Self, Box<dyn std::error::Error>> {
-        let (host, id) = self.extract_host_id()?;
-        self.url0 = format!("http://{}/WebDb/sql/parse", host);
-        self.url1 = format!("http://{}/WebDb/operation/exe?id={}&db={}&actuator=editor-actuator&sql=&jk=true", host, id, self.ku);
-        self.url2 = format!("http://{}/WebDb/operation/exe?id={}&db={}&actuator=editor-actuator&sql=&jk=&length=1000", host, id, self.ku);
-
-        // 构建请求头
-        self.header.clear();
-        self.header.insert(ACCEPT, HeaderValue::from_static("application/json, text/plain, */*"));
-        self.header.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip, deflate"));
-        self.header.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("zh-CN,zh;q=0.9,ja;q=0.8"));
-        self.header.insert(CONNECTION, HeaderValue::from_static("keep-alive"));
-        self.header.insert(ORIGIN, HeaderValue::from_str(&format!("http://{}", host))?);
-        self.header.insert(REFERER, HeaderValue::from_str(&format!("http://{}/", host))?);
-        self.header.insert(
+            .ok_or_else(|| "URL 格式错误，无法提取 ID").unwrap();
+        let ku = "jour".to_string();
+        let mut header = HeaderMap::new();
+        header.insert(ACCEPT, HeaderValue::from_static("application/json, text/plain, */*"));
+        header.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip, deflate"));
+        header.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("zh-CN,zh;q=0.9,ja;q=0.8"));
+        header.insert(CONNECTION, HeaderValue::from_static("keep-alive"));
+        header.insert(ORIGIN, HeaderValue::from_str(&format!("http://{}", &host)).unwrap());
+        header.insert(REFERER, HeaderValue::from_str(&format!("http://{}/", &host)).unwrap());
+        header.insert(
             USER_AGENT,
             HeaderValue::from_static("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"),
         );
-
-        Ok(self)
+        Apps {
+            header: header,
+            url0: format!("http://{}/WebDb/sql/parse", &host),
+            url1: format!("http://{}/WebDb/operation/exe?id={}&db={}&actuator=editor-actuator&sql=&jk=true", host, id, &ku),
+            url2: format!("http://{}/WebDb/operation/exe?id={}&db={}&actuator=editor-actuator&sql=&jk=&length=500&page=", host, id, &ku),
+            trades:trades.to_string(),
+        }
     }
 
     async fn get_data(&self, sql: &str) -> Result<Vec<HashMap<String, Value>>,Box<dyn std::error::Error>> {
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder().no_proxy().build()?;
         // 第一个请求 (url0)
         let data0 = json!({"sql": sql.replace("\n"," "), "type": "sql"});
         let _res0 = client
@@ -88,38 +67,44 @@ impl Apps {
             .send()
             .await?;
 
-        // 第三个请求 (url2)
-        let res2 = client
-            .post(&self.url2)
-            .headers(self.header.clone())
-            .json(&data)
-            .send()
-            .await?;
+        let mut datas=Vec::new();
+        let mut n = 0;
+        loop {
+            let url = format!("{}{}",&self.url2, n);
+            let res2 = client
+                .post(url)
+                .headers(self.header.clone())
+                .json(&data)
+                .send()
+                .await?;
 
-        // 解析响应
-        let response_text = res2.text().await?;
+            // 解析响应
+            let json_response: Value = serde_json::from_str(&res2.text().await?)?;
+            let result:Vec<HashMap<String, Value>> = json_response.get("data")
+                .and_then(|v| v.as_array())
+                .and_then(|v|v.get(0))
+                .and_then(|v|v.get("data"))
+                .and_then(|v|v.get("data"))
+                .and_then(|v| v.as_array())
+                .unwrap_or(&vec![])
+                .iter()
+                .map(|item| {
+                    let row = item.as_object().unwrap();
+                    row.iter()
+                        .map(|(k, v)| (k.to_string(), v.clone()))
+                        .collect::<HashMap<String, Value>>()
+                })
+                .collect();
+            datas.extend(result.clone());
+            if result.len() < 500 {
+                break;
+            }else {
+                n+=1;
+            }
+        }
 
-        let json_response: Value = serde_json::from_str(&response_text)?;
-
-        let result = json_response.get("data")
-            .and_then(|v| v.as_array())
-            .and_then(|v|v.get(0))
-            .and_then(|v|v.get("data"))
-            .and_then(|v|v.get("data"))
-            .and_then(|v| v.as_array())
-            .unwrap_or(&vec![])
-            .iter()
-            .map(|item| {
-                let row = item.as_object().unwrap();
-                row.iter()
-                    .map(|(k, v)| (k.to_string(), v.clone()))
-                    .collect::<HashMap<String, Value>>()
-            })
-            .collect();
-
-        Ok(result)
+        Ok(datas)
     }
-
     async fn to_hashmap(&self,sql:&str) -> Result<HashMap<String, HashMap<String,Value>>,Box<dyn std::error::Error>> {
         let data=&self.get_data(&sql).await?;
         let result: HashMap<String, HashMap<String,Value>> = data.iter().filter_map(|v| {
@@ -152,7 +137,7 @@ impl Apps {
             .and_then(|v| v.as_str())
             .map(|s| s.parse::<i64>().unwrap())
             .unwrap_or_default();
-        let commitDate=data.get("COMMIT_DATE")
+        let commitDate=data.get("SYNC_TIME")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_default();
@@ -601,7 +586,6 @@ impl Apps {
         let sql_ampping= format!("select * from TI_B_USER_MAPPING where trade_id in ('{0}');",&self.trades);
         let sql_uu= format!("select * from TI_B_RELATION_UU where trade_id in ('{0}');",&self.trades);
         let sql_status= format!("select * from TI_B_USER_STATUS where trade_id in ('{0}');",&self.trades);
-
         let data_sync = &self.to_hashmap(&sql_sync).await?;
         let data_user = &self.to_hashmap(&sql_user).await?;
         let data_account = &self.to_hashmap(&sql_account).await?;
@@ -613,6 +597,7 @@ impl Apps {
         let data_uu = &self.to_hashmap(&sql_uu).await?;
         let data_status = &self.to_hashmap(&sql_status).await?;
 
+        println!("----{}","查询完毕");
         let mut vec_index: Vec<HashMap<String, String>> = Vec::from([
             HashMap::from([
                 ("user_sql".to_string(), "insert into jd.i_user (INST_ID,USER_ID,CUST_ID,ACCT_ID,LOGIN_ID,PROVINCE,USER_STATE,PREPAY_TAG,REMOVE_TAG,USER_TAG_SET,VALID_DATE,EXPIRE_DATE,OPER_TYPE,SO_NBR,COMMIT_DATE,INNER_CODE ) values".to_string()),
@@ -623,7 +608,7 @@ impl Apps {
                 ("res_sql".to_string(), "insert into jd.i_resource (INST_ID,RES_CODE,USER_ID,VALID_DATE,EXPIRE_DATE,OPER_TYPE,SO_NBR,COMMIT_DATE ) values".to_string()),
                 ("mapping_sql".to_string(), "insert into jd.i_user_mapping (INST_ID,USER_ID,MAPPING_CODE,MAPPING_VALUE,VALID_DATE,EXPIRE_DATE,OPER_TYPE,SO_NBR,COMMIT_DATE ) values".to_string()),
                 ("uu_sql".to_string(), "insert into jd.i_user_mapping (INST_ID,USER_ID,MAPPING_CODE,MAPPING_VALUE,VALID_DATE,EXPIRE_DATE,OPER_TYPE,SO_NBR,COMMIT_DATE ) values".to_string()),
-                ("status_sql".to_string(), "insert into jd.i_user_status (USER_ID,RELATION_TYPE,OPP_USER_ID,VALID_DATE,EXPIRE_DATE,OPER_TYPE,SO_NBR,COMMIT_DATE ) values".to_string()),
+                ("status_sql".to_string(), "insert into jd.i_user_status (USER_ID,USER_STATE,VALID_DATE,EXPIRE_DATE,OPER_TYPE,SO_NBR,COMMIT_DATE ) values".to_string()),
                 ("index_sql".to_string(), "insert into jd.i_data_index (CUST_ID,ACCT_ID,USER_ID,UP_FIELD,REGION_CODE,COUNTY_CODE,COMMIT_DATE,SO_NBR,REMARK,DONE_CODE,BUSI_CODE ) values".to_string()),
             ])
         ]);
@@ -640,60 +625,96 @@ impl Apps {
             for k2 in table.iter() {
                 match *k2 {
                     "TI_B_USER" => {
-                        println!("k2{}",k2);
-                        let trade_info = data_user.get(k1).unwrap();
-                        let datas = self.get_user(trade_info)?;
-                        hasmap.insert("user_sql".to_string(),format!("{},",datas));
-                        tag.replace_range(3..4, "1");
+                         match data_user.get(k1) {
+                            Some(t) => {
+                                let datas = self.get_user(t)?;
+                                hasmap.insert("user_sql".to_string(),format!("{},",datas));
+                                tag.replace_range(3..4, "1");
+                            },
+                            _ => { println!("user_sql{}",k1)},
+                        }
 
                     },
                     "TI_B_ACCOUNT" => {
-                        let trade_info = data_account.get(k1).unwrap();
-                        let datas = self.get_account(trade_info)?;
-                        hasmap.insert("account_sql".to_string(),format!("{},",datas));
-                        tag.replace_range(1..2, "1");
+                        match data_account.get(k1) {
+                            Some(t) => {
+                                let datas = self.get_account(t)?;
+                                hasmap.insert("account_sql".to_string(),format!("{},",datas));
+                                tag.replace_range(1..2, "1");
+                            },
+                            _ => { println!("account_sql{}",k1)},
+                        }
+
                     },
                     "TI_B_USER_DISCNT" => {
-                        let trade_info = data_discnt.get(k1).unwrap();
-                        let datas = self.get_discnt(trade_info)?;
-                        hasmap.insert("discnt_sql".to_string(),format!("{},",datas));
-                        tag.replace_range(10..11, "1")
+                        match data_discnt.get(k1) {
+                            Some(t) => {
+                                let datas = self.get_discnt(t)?;
+                                hasmap.insert("discnt_sql".to_string(),format!("{},",datas));
+                                tag.replace_range(10..11, "1");
+                            },
+                            _ => { println!("discnt_sql{}",k1)},
+                        }
                     },
                     "TI_B_USER_PRODUCT" => {
-                        let trade_info = data_product.get(k1).unwrap();
-                        let datas = self.get_product(trade_info)?;
-                        hasmap.insert("product_sql".to_string(),format!("{},",datas));
-                        tag.replace_range(4..5, "1")
+                        match data_product.get(k1) {
+                            Some(t) => {
+                                let datas = self.get_product(t)?;
+                                hasmap.insert("product_sql".to_string(),format!("{},",datas));
+                                tag.replace_range(4..5, "1");
+                            },
+                            _ =>  { println!("product_sql{}",k1)},
+                        }
                     },
                     "TI_B_USER_ATTR" => {
-                        let trade_info = data_attr.get(k1).unwrap();
-                        let datas = self.get_attr(trade_info)?;
-                        hasmap.insert("attr_sql".to_string(),format!("{},",datas));
-                        tag.replace_range(5..6, "1")
+                        match data_attr.get(k1) {
+                            Some(t) => {
+                                let datas = self.get_attr(t)?;
+                                hasmap.insert("attr_sql".to_string(),format!("{},",datas));
+                                tag.replace_range(5..6, "1");
+                            },
+                            _ =>  { println!("attr_sql{}",k1)},
+                        }
                     },
                     "TI_B_USER_RES" => {
-                        let trade_info = data_res.get(k1).unwrap();
-                        let datas = self.get_res(trade_info)?;
-                        hasmap.insert("res_sql".to_string(),format!("{},",datas));
-                        tag.replace_range(8..9, "1")
+                        match data_res.get(k1) {
+                            Some(t) => {
+                                let datas = self.get_res(t)?;
+                                hasmap.insert("res_sql".to_string(),format!("{},",datas));
+                                tag.replace_range(8..9, "1");
+                            },
+                            _ => { println!("res_sql{}",k1)},
+                        }
                     },
                     "TI_B_USER_MAPPING" => {
-                        let trade_info = data_mapping.get(k1).unwrap();
-                        let datas = self.get_mapping(trade_info)?;
-                        hasmap.insert("mapping_sql".to_string(),format!("{},",datas));
-                        tag.replace_range(6..7, "1")
+                        match data_mapping.get(k1) {
+                            Some(t) => {
+                                let datas = self.get_mapping(t)?;
+                                hasmap.insert("mapping_sql".to_string(),format!("{},",datas));
+                                tag.replace_range(6..7, "1");
+                            },
+                            _ => { println!("mapping_sql{}",k1)},
+                        }
                     },
                     "TI_B_RELATION_UU" => {
-                        let trade_info = data_uu.get(k1).unwrap();
-                        let datas = self.get_uu(trade_info)?;
-                        hasmap.insert("uu_sql".to_string(),format!("{},",datas));
-                        tag.replace_range(7..8, "1")
+                        match data_uu.get(k1) {
+                            Some(t) => {
+                                let datas = self.get_uu(t)?;
+                                hasmap.insert("uu_sql".to_string(),format!("{},",datas));
+                                tag.replace_range(7..8, "1");
+                            },
+                            _ =>  { println!("uu_sql{}",k1)},
+                        }
                     },
                     "TI_B_USER_STATUS" => {
-                        let trade_info = data_status.get(k1).unwrap();
-                        let datas = self.get_status(trade_info)?;
-                        hasmap.insert("status_sql".to_string(),format!("{},",datas));
-                        tag.replace_range(9..10, "1")
+                        match data_status.get(k1) {
+                            Some(t) => {
+                                let datas = self.get_status(t)?;
+                                hasmap.insert("status_sql".to_string(),format!("{},",datas));
+                                tag.replace_range(9..10, "1");
+                            },
+                            _ => continue,
+                        }
                     },
                     _ => { println!("")}
                 }
@@ -704,8 +725,6 @@ impl Apps {
             vec_index.push(hasmap);
 
         };
-
-
 
         Ok(vec_index)
 

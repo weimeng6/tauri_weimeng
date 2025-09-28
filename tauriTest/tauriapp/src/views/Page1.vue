@@ -49,8 +49,8 @@
       <el-table-v2
           :columns="columns"
           :data="tableData"
-          :width="720"
-          :height="440"
+          :width="820"
+          :height="400"
           fixed
           style="overflow: hidden;"
       />
@@ -60,7 +60,7 @@
         <el-text truncated>温馨提示：</el-text>
       </el-row>
       <el-text line-clamp="2">
-        1、由于到期巡检sql为慢查询sql，执行结束大约需要二十分钟，请耐心等待！<br />
+        1、由于到期巡检sql为慢查询sql，执行结束大约需要三十分钟，请耐心等待！<br />
         2、针对到期业务的巡检，聚合库需要打开crm界面<br />
       </el-text>
 

@@ -18,14 +18,14 @@
         </el-col>
       </el-row>
       <el-row :gutter="10">
-        <el-col :span="15">
+        <el-col :span="14">
           <el-radio-group v-model="Formjichu.type1" class="kuang">
             <el-radio :value="1">基础口令恢复</el-radio>
             <el-radio :value="2">基础口令暂停</el-radio>
             <el-radio :value="3">基础口令退订</el-radio>
           </el-radio-group>
         </el-col>
-        <el-col :span="9">
+        <el-col :span="10">
           <el-button type="primary"  class="kuang" @click="submitjichu">生成执行sql</el-button>
           <el-button type="primary"   @click="exportTableToCSV">导出为CSV</el-button>
         </el-col>
@@ -35,8 +35,8 @@
     <el-table-v2
         :columns="columns"
         :data="tableData"
-        :width="720"
-        :height="440"
+        :width="830"
+        :height="400"
         fixed
         class="biao"
     />

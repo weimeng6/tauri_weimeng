@@ -1,78 +1,55 @@
 use std::collections::HashMap;
 use chrono::{ NaiveDate,Local};
-use rand::distr::uniform::SampleBorrow;
 use regex::Regex;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, CONNECTION, ORIGIN, REFERER, USER_AGENT};
 use serde_json::{json, Value};
 
 
 pub struct Apps {
-    url: String,
-    ku: String,
-    users: String,
     header:HeaderMap<HeaderValue>,
     url0:String,
     url1: String,
     url2: String,
-
+    users: String,
 }
 impl Apps {
     pub fn new(url: &str,users:&str) -> Self {
-        Apps {
-            url: url.to_string(),
-            ku: "crm".to_string(),
-            users: users.to_string(),
-            header:HeaderMap::new(),
-            url0:String::new(),
-            url1: String::new(),
-            url2: String::new(),
-
-        }
-    }
-    fn extract_host_id(&self) -> Result<(String, String),Box<dyn std::error::Error>> {
-        // 匹配主机部分（非贪婪匹配直到 /#）
-        let host_re = Regex::new(r"http://(.*?)/#")?;
-        let host = host_re
-            .captures(&self.url)
+        let host = Regex::new(r"http://(.*?)/#")
+            .unwrap()
+            .captures(&url)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str().to_string())
-            .ok_or_else(|| "URL 格式错误，无法提取主机")?;
+            .ok_or_else(|| "URL 格式错误，无法提取主机").unwrap();
 
-        // 匹配 ID 部分
-        let id_re = Regex::new(r"id=([^&]*)")?;
-        let id = id_re
-            .captures(&self.url)
+        let id =  Regex::new(r"id=([^&]*)")
+            .unwrap()
+            .captures(&url)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str().to_string())
-            .ok_or_else(|| "URL 格式错误，无法提取 ID")?;
-
-        Ok((host, id))
-    }
-
-    pub fn head(mut self) -> Result<Self, Box<dyn std::error::Error>> {
-        let (host, id) = self.extract_host_id()?;
-        self.url0 = format!("http://{}/WebDb/sql/parse", host);
-        self.url1 = format!("http://{}/WebDb/operation/exe?id={}&db={}&actuator=editor-actuator&sql=&jk=true", host, id, self.ku);
-        self.url2 = format!("http://{}/WebDb/operation/exe?id={}&db={}&actuator=editor-actuator&sql=&jk=&length=1000", host, id, self.ku);
-
-        // 构建请求头
-        self.header.clear();
-        self.header.insert(ACCEPT, HeaderValue::from_static("application/json, text/plain, */*"));
-        self.header.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip, deflate"));
-        self.header.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("zh-CN,zh;q=0.9,ja;q=0.8"));
-        self.header.insert(CONNECTION, HeaderValue::from_static("keep-alive"));
-        self.header.insert(ORIGIN, HeaderValue::from_str(&format!("http://{}", host))?);
-        self.header.insert(REFERER, HeaderValue::from_str(&format!("http://{}/", host))?);
-        self.header.insert(
+            .ok_or_else(|| "URL 格式错误，无法提取 ID").unwrap();
+        let ku = "crm".to_string();
+        let mut header = HeaderMap::new();
+        header.insert(ACCEPT, HeaderValue::from_static("application/json, text/plain, */*"));
+        header.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip, deflate"));
+        header.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("zh-CN,zh;q=0.9,ja;q=0.8"));
+        header.insert(CONNECTION, HeaderValue::from_static("keep-alive"));
+        header.insert(ORIGIN, HeaderValue::from_str(&format!("http://{}", &host)).unwrap());
+        header.insert(REFERER, HeaderValue::from_str(&format!("http://{}/", &host)).unwrap());
+        header.insert(
             USER_AGENT,
             HeaderValue::from_static("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"),
         );
-
-        Ok(self)
+        Apps {
+            header: header,
+            url0: format!("http://{}/WebDb/sql/parse", &host),
+            url1: format!("http://{}/WebDb/operation/exe?id={}&db={}&actuator=editor-actuator&sql=&jk=true", host, id, &ku),
+            url2: format!("http://{}/WebDb/operation/exe?id={}&db={}&actuator=editor-actuator&sql=&jk=&length=500&page=", host, id, &ku),
+            users:users.to_string(),
+        }
     }
 
     async fn get_data(&self, sql: &str) -> Result<Vec<HashMap<String, Value>>,Box<dyn std::error::Error>> {
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder().no_proxy().build()?;
         // 第一个请求 (url0)
         let data0 = json!({"sql": sql.replace("\n"," "), "type": "sql"});
         let _res0 = client
@@ -91,37 +68,45 @@ impl Apps {
             .send()
             .await?;
 
-        // 第三个请求 (url2)
-        let res2 = client
-            .post(&self.url2)
-            .headers(self.header.clone())
-            .json(&data)
-            .send()
-            .await?;
+        let mut datas=Vec::new();
+        let mut n = 0;
+        loop {
+            let url = format!("{}{}",&self.url2, n);
+            let res2 = client
+                .post(url)
+                .headers(self.header.clone())
+                .json(&data)
+                .send()
+                .await?;
 
-        // 解析响应
-        let response_text = res2.text().await?;
+            // 解析响应
+            let json_response: Value = serde_json::from_str(&res2.text().await?)?;
+            let result:Vec<HashMap<String, Value>> = json_response.get("data")
+                .and_then(|v| v.as_array())
+                .and_then(|v|v.get(0))
+                .and_then(|v|v.get("data"))
+                .and_then(|v|v.get("data"))
+                .and_then(|v| v.as_array())
+                .unwrap_or(&vec![])
+                .iter()
+                .map(|item| {
+                    let row = item.as_object().unwrap();
+                    row.iter()
+                        .map(|(k, v)| (k.to_string(), v.clone()))
+                        .collect::<HashMap<String, Value>>()
+                })
+                .collect();
+            datas.extend(result.clone());
+            if result.len() < 500 {
+                break;
+            }else {
+                n+=1;
+            }
+        }
 
-        let json_response: Value = serde_json::from_str(&response_text)?;
-
-        let result = json_response.get("data")
-            .and_then(|v| v.as_array())
-            .and_then(|v|v.get(0))
-            .and_then(|v|v.get("data"))
-            .and_then(|v|v.get("data"))
-            .and_then(|v| v.as_array())
-            .unwrap_or(&vec![])
-            .iter()
-            .map(|item| {
-                let row = item.as_object().unwrap();
-                row.iter()
-                    .map(|(k, v)| (k.to_string(), v.clone()))
-                    .collect::<HashMap<String, Value>>()
-            })
-            .collect();
-
-        Ok(result)
+        Ok(datas)
     }
+
 
     pub async fn get_crm_data(&self) -> Result<Vec<HashMap<String, String>>,Box<dyn std::error::Error>> {
         let sql= format!("select a.user_id,max(b.end_date) as end_date,a.USER_STATE ,MOD(left(a.PARTITION_ID,14),8)+1 AS ku, MOD(a.PARTITION_ID,10)+1 biao1,MOD(a.PARTITION_ID,100)+1 biao2 from tf_f_user  a left join tf_f_user_product b on a.user_id=b.user_id where a.user_id in ({})group by a.user_id",&self.users);
@@ -172,13 +157,6 @@ impl Apps {
 
 
 
-#[tokio::main]
-async  fn main() -> Result<(),Box<dyn std::error::Error>>{
-    let url_crm= "http://10.174.76.61:2001/#/?id=MTg0MTc2Nzc2MjcyMDIyMDI2My0xNzU2NDQ2NjEyMDkyLU1ZU1FM";
-    let users="24110527371657,24110527371663,24112827439967";
-    let  apps = Apps::new(url_crm,users);
-    let data=apps.head()?.get_crm_data().await?;
-    println!("{:#?}", data);
-    Ok(())
 
-}
+
+

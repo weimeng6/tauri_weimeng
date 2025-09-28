@@ -28,14 +28,18 @@
       </el-row>
     </el-form>
     <div v-loading="loading" element-loading-text="生成中，请稍等...">
-      <el-table-v2
+       <el-table-v2
           :columns="columns"
           :data="tableData"
-          :width="720"
-          :height="440"
+          :width="820"
+          :height="400"
           fixed
           class="biao"
-      />
+      >
+         <template #empty>
+      <el-empty description="暂无数据" />
+        </template>
+      </el-table-v2>
     </div>
     <el-row class="w-150px mb-2">
       <el-text truncated>温馨提示：</el-text>

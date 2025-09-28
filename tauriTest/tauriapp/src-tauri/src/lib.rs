@@ -80,10 +80,11 @@ async fn libqingfen(jsonStr: &str) -> Result<Vec<HashMap<String,String>>, String
 
     let jour_url1 = qingfen11.jour1.as_str();
     let trade_str1 = qingfen11.trades.as_str();
-
-    let counts=qingfen::Apps::new(jour_url1, trade_str1);
-    let content2=counts.head().map_err(|e| e.to_string())?.get_index_info().await.map_err(|e| e.to_string())?;
-    println!("{:?}", content2);
+    let bb: Vec<&str> = trade_str1.split_whitespace().collect();
+    let trade_str2 = bb.join("','");
+    let counts=qingfen::Apps::new(jour_url1, &trade_str2);
+    let content2=counts.get_index_info().await.map_err(|e| e.to_string())?;
+    println!("content2 {:?}", content2);
     Ok(content2)
 }
 
@@ -104,7 +105,7 @@ async fn libshixiao(jsonStr: &str) -> Result<Vec<HashMap<String,String>>, String
     let users = bb.join(",");
 
     let counts=shixiao::Apps::new(crm_url1.as_str(), users.as_str());
-    let content2=counts.head().map_err(|e| e.to_string())?.get_crm_data().await.map_err(|e| e.to_string())?;
+    let content2=counts.get_crm_data().await.map_err(|e| e.to_string())?;
     println!("{:?}", content2);
     Ok(content2)
 }

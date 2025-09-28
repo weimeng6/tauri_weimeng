@@ -31,8 +31,8 @@
       <el-table-v2
           :columns="columns"
           :data="tableData"
-          :width="720"
-          :height="440"
+          :width="820"
+          :height="400"
           fixed
           class="biao"
       />
